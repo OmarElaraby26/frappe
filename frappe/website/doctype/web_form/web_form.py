@@ -475,6 +475,9 @@ def get_context(context):
 			if field.fieldtype == "Link":
 				process_link_field(field, self.name)
 
+			if field.fieldtype == "Table MultiSelect":
+				process_table_multiselect_field(field, self.name)
+
 		context.reference_doc = {}
 
 		# load reference doc
@@ -630,6 +633,20 @@ def process_link_field(field, web_form_name):
 	return field
 
 
+def process_table_multiselect_field(field, web_form_name):
+	child_meta = frappe.get_meta(field.options)
+	link_field = next((f for f in child_meta.fields if f.fieldtype == "Link"), None)
+	if not link_field:
+		return field
+	field.fields = [link_field.as_dict()]
+	field.link_options = get_link_options(
+		web_form_name,
+		link_field.options,
+		getattr(field, "allow_read_on_all_link_options", False),
+	)
+	return field
+
+
 def get_web_form_module(doc):
 	if doc.is_standard:
 		return get_doc_module(doc.module, doc.doctype, doc.name)
@@ -685,6 +702,38 @@ def accept(web_form: str, data: str):
 				files_to_delete.append(doc.get(fieldname))
 
 		doc.set(fieldname, value)
+
+	# Validate Table MultiSelect fields: recompute allowlist server-side,
+	# reject any submitted link value not in the allowed set.
+	for field in web_form.web_form_fields:
+		if field.fieldtype != "Table MultiSelect":
+			continue
+		submitted_rows = data.get(field.fieldname)
+		if not submitted_rows:
+			continue
+		if isinstance(submitted_rows, str):
+			submitted_rows = json.loads(submitted_rows)
+		child_meta = frappe.get_meta(field.options)
+		link_field = next((f for f in child_meta.fields if f.fieldtype == "Link"), None)
+		if not link_field:
+			continue
+		allow_read_on_all = getattr(field, "allow_read_on_all_link_options", False)
+		filters = {}
+		if web_form.login_required and not allow_read_on_all:
+			filters = {"owner": frappe.session.user}
+		allowed = {
+			d.name
+			for d in frappe.get_all(link_field.options, filters=filters, fields=["name"])
+		}
+		for row in submitted_rows:
+			value = (row or {}).get(link_field.fieldname)
+			if value and value not in allowed:
+				frappe.throw(
+					_("Value {0} is not permitted for field {1}.").format(
+						frappe.bold(value), frappe.bold(field.label or field.fieldname)
+					),
+					frappe.PermissionError,
+				)
 
 	if doc.name:
 		if web_form.has_web_form_permission(doctype, doc.name, "write"):
@@ -822,6 +871,9 @@ def get_form_data(doctype: str, docname: str | None = None, web_form_name: str |
 		if field.fieldtype == "Link":
 			process_link_field(field, web_form_name)
 
+		if field.fieldtype == "Table MultiSelect":
+			process_table_multiselect_field(field, web_form_name)
+
 	return out
 
 
@@ -855,7 +907,7 @@ def has_link_option(fields, doctype):
 	for f in fields:
 		if f.options == doctype:
 			return True
-		if f.fieldtype == "Table" and f.options:
+		if f.fieldtype in ("Table", "Table MultiSelect") and f.options:
 			child_doctype = f.options
 			if not isinstance(child_doctype, str) or not child_doctype.strip():
 				continue

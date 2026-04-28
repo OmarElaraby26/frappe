@@ -2,6 +2,9 @@ import WebFormList from "./web_form_list";
 import WebForm from "./web_form";
 
 frappe.ready(function () {
+	// Swap desk Table MultiSelect for web-form variant (no frm/frappe.model required)
+	frappe.ui.form.ControlTableMultiSelect = frappe.ui.form.ControlTableMultiSelectWebForm;
+
 	let web_form_doc = frappe.web_form_doc;
 	let reference_doc = frappe.reference_doc;
 
@@ -86,6 +89,10 @@ frappe.ready(function () {
 			}
 			if (df.fieldtype === "Link") {
 				df.only_select = true;
+			}
+			if (df.fieldtype === "Table MultiSelect") {
+				// link_options and fields are pre-fetched server-side;
+				// no further client-side setup needed
 			}
 			if (["Attach", "Attach Image"].includes(df.fieldtype)) {
 				if (typeof df.options !== "object") {
